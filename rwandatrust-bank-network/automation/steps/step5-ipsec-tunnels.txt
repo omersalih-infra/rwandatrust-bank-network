@@ -1,0 +1,244 @@
+NOTE: values in <ANGLE BRACKETS> are placeholders. Replace them with your own lab secrets before pushing this file.
+
+RWANDATRUST BANK - STEP 5: GRE OVER IPSEC TUNNELS AND OSPF OVER THE TUNNELS
+Push with the script (nodes started, Idle-PC set, ISP routers running):
+  py push_configs.py step5-ipsec-tunnels.txt --project "RwandaTrust Bank network" --user admin --password $pw --delay 0.3
+
+Tunnel plan (primary tunnels to HQ cost 10, backup tunnels to DR cost 100):
+  HQ-EDGE Tu1 10.255.0.1  <->  RB-HUYE   Tu1 10.255.0.2    (10.255.0.0/30)
+  HQ-EDGE Tu2 10.255.0.5  <->  RB-RUBAVU Tu1 10.255.0.6    (10.255.0.4/30)
+  HQ-EDGE Tu3 10.255.0.9  <->  DR        Tu1 10.255.0.10   (10.255.0.8/30)
+  RB-HUYE   Tu2 10.255.0.13 <-> DR Tu2 10.255.0.14         (10.255.0.12/30, backup)
+  RB-RUBAVU Tu2 10.255.0.17 <-> DR Tu3 10.255.0.18         (10.255.0.16/30, backup)
+HQ tunnel source is Loopback100 (192.0.2.1), reachable through both ISPs, so the tunnels
+survive the loss of either ISP link. Branch and DR tunnels use their WAN port as source.
+Crypto: IKE pre-shared key, AES-128 + SHA, DH group 2 (light on the emulated CPU),
+IPsec transport mode protecting the GRE packets. The keys below are LAB keys: change them in real use.
+Tunnel interfaces are in OSPF area 0 (interface-level "ip ospf 1 area 0"); LANs stay in areas 1, 2 and 3.
+Note: the existing "passive-interface default" would silence the tunnels, so each one is un-passived.
+
+==========================================================================
+HQ-EDGE  (c7200)
+==========================================================================
+configure terminal
+crypto isakmp policy 10
+ encryption aes
+ hash sha
+ authentication pre-share
+ group 2
+ exit
+crypto isakmp key <PSK-HQ-HUYE> address 203.0.113.2
+crypto isakmp key <PSK-HQ-RUBAVU> address 203.0.113.6
+crypto isakmp key <PSK-HQ-DR> address 203.0.113.10
+crypto ipsec transform-set TS-GRE esp-aes esp-sha-hmac
+ mode transport
+ exit
+crypto ipsec profile IPSEC-PROF
+ set transform-set TS-GRE
+ exit
+interface Tunnel1
+ description GRE/IPsec to RB-HUYE
+ ip address 10.255.0.1 255.255.255.252
+ ip mtu 1400
+ ip tcp adjust-mss 1360
+ ip ospf 1 area 0
+ ip ospf cost 10
+ tunnel source Loopback100
+ tunnel destination 203.0.113.2
+ tunnel protection ipsec profile IPSEC-PROF
+ exit
+interface Tunnel2
+ description GRE/IPsec to RB-RUBAVU
+ ip address 10.255.0.5 255.255.255.252
+ ip mtu 1400
+ ip tcp adjust-mss 1360
+ ip ospf 1 area 0
+ ip ospf cost 10
+ tunnel source Loopback100
+ tunnel destination 203.0.113.6
+ tunnel protection ipsec profile IPSEC-PROF
+ exit
+interface Tunnel3
+ description GRE/IPsec to DR-MUSANZE
+ ip address 10.255.0.9 255.255.255.252
+ ip mtu 1400
+ ip tcp adjust-mss 1360
+ ip ospf 1 area 0
+ ip ospf cost 10
+ tunnel source Loopback100
+ tunnel destination 203.0.113.10
+ tunnel protection ipsec profile IPSEC-PROF
+ exit
+router ospf 1
+ no passive-interface Tunnel1
+ no passive-interface Tunnel2
+ no passive-interface Tunnel3
+end
+write memory
+
+==========================================================================
+RB-HUYE  (c2691)
+==========================================================================
+configure terminal
+crypto isakmp policy 10
+ encryption aes
+ hash sha
+ authentication pre-share
+ group 2
+ exit
+crypto isakmp key <PSK-HQ-HUYE> address 192.0.2.1
+crypto isakmp key <PSK-HUYE-DR> address 203.0.113.10
+crypto ipsec transform-set TS-GRE esp-aes esp-sha-hmac
+ mode transport
+ exit
+crypto ipsec profile IPSEC-PROF
+ set transform-set TS-GRE
+ exit
+interface Tunnel1
+ description GRE/IPsec to HQ-EDGE
+ ip address 10.255.0.2 255.255.255.252
+ ip mtu 1400
+ ip tcp adjust-mss 1360
+ ip ospf 1 area 0
+ ip ospf cost 10
+ tunnel source FastEthernet0/1
+ tunnel destination 192.0.2.1
+ tunnel protection ipsec profile IPSEC-PROF
+ exit
+interface Tunnel2
+ description GRE/IPsec backup to DR-MUSANZE
+ ip address 10.255.0.13 255.255.255.252
+ ip mtu 1400
+ ip tcp adjust-mss 1360
+ ip ospf 1 area 0
+ ip ospf cost 100
+ tunnel source FastEthernet0/1
+ tunnel destination 203.0.113.10
+ tunnel protection ipsec profile IPSEC-PROF
+ exit
+router ospf 1
+ no passive-interface Tunnel1
+ no passive-interface Tunnel2
+end
+write memory
+
+==========================================================================
+RB-RUBAVU  (c2691)
+==========================================================================
+configure terminal
+crypto isakmp policy 10
+ encryption aes
+ hash sha
+ authentication pre-share
+ group 2
+ exit
+crypto isakmp key <PSK-HQ-RUBAVU> address 192.0.2.1
+crypto isakmp key <PSK-RUBAVU-DR> address 203.0.113.10
+crypto ipsec transform-set TS-GRE esp-aes esp-sha-hmac
+ mode transport
+ exit
+crypto ipsec profile IPSEC-PROF
+ set transform-set TS-GRE
+ exit
+interface Tunnel1
+ description GRE/IPsec to HQ-EDGE
+ ip address 10.255.0.6 255.255.255.252
+ ip mtu 1400
+ ip tcp adjust-mss 1360
+ ip ospf 1 area 0
+ ip ospf cost 10
+ tunnel source FastEthernet0/1
+ tunnel destination 192.0.2.1
+ tunnel protection ipsec profile IPSEC-PROF
+ exit
+interface Tunnel2
+ description GRE/IPsec backup to DR-MUSANZE
+ ip address 10.255.0.17 255.255.255.252
+ ip mtu 1400
+ ip tcp adjust-mss 1360
+ ip ospf 1 area 0
+ ip ospf cost 100
+ tunnel source FastEthernet0/1
+ tunnel destination 203.0.113.10
+ tunnel protection ipsec profile IPSEC-PROF
+ exit
+router ospf 1
+ no passive-interface Tunnel1
+ no passive-interface Tunnel2
+end
+write memory
+
+==========================================================================
+DR-MUSANZE  (c3725)
+==========================================================================
+configure terminal
+crypto isakmp policy 10
+ encryption aes
+ hash sha
+ authentication pre-share
+ group 2
+ exit
+crypto isakmp key <PSK-HQ-DR> address 192.0.2.1
+crypto isakmp key <PSK-HUYE-DR> address 203.0.113.2
+crypto isakmp key <PSK-RUBAVU-DR> address 203.0.113.6
+crypto ipsec transform-set TS-GRE esp-aes esp-sha-hmac
+ mode transport
+ exit
+crypto ipsec profile IPSEC-PROF
+ set transform-set TS-GRE
+ exit
+interface Tunnel1
+ description GRE/IPsec to HQ-EDGE
+ ip address 10.255.0.10 255.255.255.252
+ ip mtu 1400
+ ip tcp adjust-mss 1360
+ ip ospf 1 area 0
+ ip ospf cost 10
+ tunnel source FastEthernet0/1
+ tunnel destination 192.0.2.1
+ tunnel protection ipsec profile IPSEC-PROF
+ exit
+interface Tunnel2
+ description GRE/IPsec backup to RB-HUYE
+ ip address 10.255.0.14 255.255.255.252
+ ip mtu 1400
+ ip tcp adjust-mss 1360
+ ip ospf 1 area 0
+ ip ospf cost 100
+ tunnel source FastEthernet0/1
+ tunnel destination 203.0.113.2
+ tunnel protection ipsec profile IPSEC-PROF
+ exit
+interface Tunnel3
+ description GRE/IPsec backup to RB-RUBAVU
+ ip address 10.255.0.18 255.255.255.252
+ ip mtu 1400
+ ip tcp adjust-mss 1360
+ ip ospf 1 area 0
+ ip ospf cost 100
+ tunnel source FastEthernet0/1
+ tunnel destination 203.0.113.6
+ tunnel protection ipsec profile IPSEC-PROF
+ exit
+router ospf 1
+ no passive-interface Tunnel1
+ no passive-interface Tunnel2
+ no passive-interface Tunnel3
+end
+write memory
+
+==========================================================================
+VERIFICATION
+==========================================================================
+Each router:  show crypto isakmp sa          (peer states QM_IDLE)
+              show crypto ipsec sa | include encaps|decaps
+              show ip interface brief | include Tunnel   (up up)
+HQ-EDGE:      show ip ospf neighbor          (3 neighbors FULL: 10.255.255.3, .4, .5 on Tunnel1/2/3)
+RB-HUYE, RB-RUBAVU: show ip ospf neighbor    (HQ 10.255.255.1 and DR 10.255.255.5, both FULL)
+DR-MUSANZE:   show ip ospf neighbor          (HQ, RB-HUYE, RB-RUBAVU all FULL)
+HQ-CORE:      show ip route ospf             (10.20.x, 10.30.x, 10.40.x networks via 10.10.0.2)
+Branches:     show ip route 0.0.0.0          (O*E2 default via Tunnel1)
+End to end:   TELLER-PC (Huye) ping 10.10.30.10 (CORE-BANK-SRV), TELLER-PC1 (Rubavu) ping 10.10.30.10,
+              DR-OPS-PC ping 10.10.30.10, TELLER-PC2 (HQ) ping 10.20.10.x / 10.30.10.x / 10.40.30.10
+Tests:  1) on HQ-EDGE shut Fa1/0 (ISP-A link): the tunnels stay up through ISP-B (a few lost pings), then no shut.
+        2) on RB-HUYE shut Tunnel1: traffic to HQ moves to the backup path through DR (traceroute 10.10.30.10), then no shut.

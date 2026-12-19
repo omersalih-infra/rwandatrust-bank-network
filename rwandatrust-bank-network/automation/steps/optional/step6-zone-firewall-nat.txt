@@ -1,0 +1,154 @@
+NOTE: written for an IOS image WITH the zone-based firewall feature set. The lab's c7200 image (C7200-ADVIPSERVICESK9 15.2(4)S5)
+rejected the firewall commands, so the lab uses step6-acl-perimeter.txt instead. NAT lines in this file are valid on both.
+
+RWANDATRUST BANK - STEP 6: ZONE-BASED FIREWALL AND NAT ON HQ-EDGE
+Push with the script (nodes started; take the GNS3 snapshot "step 5 done" first):
+  py push_configs.py step6-firewall-nat.txt --project "RwandaTrust Bank network" --user admin --password $pw --delay 0.3
+
+Zones:  INSIDE = Fa0/0 (to HQ-CORE)      DMZ = Gi2/0 (to DMZ-SW)
+        OUTSIDE = Fa1/0 (ISP-A), Fa1/1 (ISP-B)      VPN = Tunnel1, Tunnel2, Tunnel3
+Policy summary:
+  INSIDE -> OUTSIDE, VPN -> OUTSIDE : TCP/UDP/ICMP inspected (users and branches reach the Internet, PAT to 192.0.2.2)
+  INSIDE <-> VPN                    : TCP/UDP/ICMP inspected (HQ <-> branches and DR)
+  INSIDE, VPN -> DMZ                : http, https, smtp, ssh, icmp inspected
+  OUTSIDE -> DMZ                    : only web (80/443) to 10.10.50.10 and mail (25) to 10.10.50.11 (after NAT)
+  OUTSIDE -> router itself          : only IKE, ESP, GRE (tunnels), BGP (ISPs) and ICMP; everything else dropped
+  DMZ -> anywhere, OUTSIDE -> INSIDE : dropped (default)
+NAT:  PAT for 10.0.0.0/8 to 192.0.2.2; static NAT 192.0.2.10 -> 10.10.50.10 (web), 192.0.2.11 -> 10.10.50.11 (mail).
+Note: for inbound traffic the firewall sees addresses AFTER NAT, so the DMZ ACL uses 10.10.50.x.
+Rollback if anything breaks: restore the GNS3 snapshot "step 5 done".
+
+==========================================================================
+HQ-EDGE  (c7200)
+==========================================================================
+configure terminal
+ip access-list extended ACL-SELF-VPN
+ permit udp any any eq isakmp
+ permit esp any any
+ permit gre any any
+ip access-list extended ACL-SELF-BGP
+ permit tcp any eq bgp any
+ permit tcp any any eq bgp
+ip access-list extended ACL-SELF-ICMP
+ permit icmp any any echo
+ permit icmp any any echo-reply
+ permit icmp any any ttl-exceeded
+ permit icmp any any unreachable
+ip access-list extended ACL-OUT-DMZ
+ permit tcp any host 10.10.50.10 eq www
+ permit tcp any host 10.10.50.10 eq 443
+ permit tcp any host 10.10.50.11 eq smtp
+ip access-list extended ACL-PAT
+ deny ip 10.0.0.0 0.255.255.255 10.0.0.0 0.255.255.255
+ permit ip 10.0.0.0 0.255.255.255 any
+class-map type inspect match-any CM-SELF-VPN
+ match access-group name ACL-SELF-VPN
+class-map type inspect match-any CM-SELF-BGP
+ match access-group name ACL-SELF-BGP
+class-map type inspect match-any CM-SELF-ICMP
+ match access-group name ACL-SELF-ICMP
+class-map type inspect match-any CM-OUT-DMZ
+ match access-group name ACL-OUT-DMZ
+class-map type inspect match-any CM-INET
+ match protocol tcp
+ match protocol udp
+ match protocol icmp
+class-map type inspect match-any CM-DMZ-SVC
+ match protocol http
+ match protocol https
+ match protocol smtp
+ match protocol ssh
+ match protocol icmp
+policy-map type inspect PM-OUT-SELF
+ class type inspect CM-SELF-VPN
+  pass
+ class type inspect CM-SELF-BGP
+  pass
+ class type inspect CM-SELF-ICMP
+  pass
+ class class-default
+  drop
+policy-map type inspect PM-INET
+ class type inspect CM-INET
+  inspect
+ class class-default
+  drop
+policy-map type inspect PM-DMZ-SVC
+ class type inspect CM-DMZ-SVC
+  inspect
+ class class-default
+  drop
+policy-map type inspect PM-OUT-DMZ
+ class type inspect CM-OUT-DMZ
+  inspect
+ class class-default
+  drop
+zone security INSIDE
+zone security DMZ
+zone security OUTSIDE
+zone security VPN
+zone-pair security ZP-IN-OUT source INSIDE destination OUTSIDE
+ service-policy type inspect PM-INET
+zone-pair security ZP-VPN-OUT source VPN destination OUTSIDE
+ service-policy type inspect PM-INET
+zone-pair security ZP-IN-VPN source INSIDE destination VPN
+ service-policy type inspect PM-INET
+zone-pair security ZP-VPN-IN source VPN destination INSIDE
+ service-policy type inspect PM-INET
+zone-pair security ZP-IN-DMZ source INSIDE destination DMZ
+ service-policy type inspect PM-DMZ-SVC
+zone-pair security ZP-VPN-DMZ source VPN destination DMZ
+ service-policy type inspect PM-DMZ-SVC
+zone-pair security ZP-OUT-DMZ source OUTSIDE destination DMZ
+ service-policy type inspect PM-OUT-DMZ
+zone-pair security ZP-OUT-SELF source OUTSIDE destination self
+ service-policy type inspect PM-OUT-SELF
+ip nat pool BANK-PAT 192.0.2.2 192.0.2.2 netmask 255.255.255.0
+ip nat inside source list ACL-PAT pool BANK-PAT overload
+ip nat inside source static 10.10.50.10 192.0.2.10
+ip nat inside source static 10.10.50.11 192.0.2.11
+interface FastEthernet0/0
+ ip nat inside
+ zone-member security INSIDE
+interface GigabitEthernet2/0
+ ip nat inside
+ zone-member security DMZ
+interface Tunnel1
+ ip nat inside
+ zone-member security VPN
+interface Tunnel2
+ ip nat inside
+ zone-member security VPN
+interface Tunnel3
+ ip nat inside
+ zone-member security VPN
+interface FastEthernet1/0
+ ip nat outside
+ zone-member security OUTSIDE
+interface FastEthernet1/1
+ ip nat outside
+ zone-member security OUTSIDE
+end
+write memory
+
+==========================================================================
+VERIFICATION
+==========================================================================
+Control plane still healthy (the firewall must not break it):
+  HQ-EDGE: show ip bgp summary (both ISPs established), show crypto isakmp sa (QM_IDLE), show ip ospf neighbor (all FULL)
+Firewall and NAT state:
+  HQ-EDGE: show zone security          show zone-pair security
+           show policy-map type inspect zone-pair sessions
+           show ip nat translations    show ip nat statistics
+Should WORK:
+  TELLER-PC2 (HQ):  ping 198.18.0.1    (PAT to 192.0.2.2, see it in show ip nat translations)
+  TELLER-PC (Huye): ping 198.18.0.1    (through the tunnel to HQ, then PAT)
+  TELLER-PC2: ping 10.10.50.10         (inside -> DMZ allowed)
+  Branch and DR PCs: ping 10.10.30.10  (still works through the tunnels)
+  TRANSIT:  telnet 192.0.2.10 80       (connects: static NAT + firewall allow web)
+  TRANSIT:  telnet 192.0.2.11 25       (SMTP banner 220 mail.rwandatrust.rw)
+Should be BLOCKED (take screenshots for your report):
+  TRANSIT:  telnet 192.0.2.10 22 and ping 192.0.2.10   (Internet cannot use other services on the DMZ)
+  DMZ VM:   ping 10.10.10.21           (DMZ cannot start connections to the inside)
+  TRANSIT:  ping 10.10.30.10           (no route and no policy from the Internet to the inside)
+Failover: shut HQ-EDGE Fa1/0, wait 30 s, repeat the Internet ping and the TRANSIT telnets (now via ISP-B), then no shutdown.

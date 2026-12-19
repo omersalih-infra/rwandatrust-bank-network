@@ -1,0 +1,11 @@
+[Unit]
+Description=Lab SMTP banner on the DMZ mail address
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/bin/smtp-banner.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+# console transcripts and logs from the automation tool
+push_log_*.txt
+backup_log_*.txt
+# local secrets and server settings
+*.ini
+.env
+# python
+__pycache__/
+*.pyc
+# GNS3 / VM artifacts
+*.gns3project
+*.vmdk
+startup.vpc

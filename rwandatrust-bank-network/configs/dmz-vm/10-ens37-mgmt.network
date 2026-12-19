@@ -1,0 +1,7 @@
+[Match]
+Name=ens37
+
+[Network]
+DHCP=no
+LinkLocalAddressing=ipv6
+Address=192.168.78.133/24

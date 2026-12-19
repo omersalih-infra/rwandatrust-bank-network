@@ -1,0 +1,575 @@
+RWANDATRUST BANK - STEP 2: VLANs, TRUNKS, ACCESS PORTS, MANAGEMENT
+Paste each block into the matching device console (names as in your GNS3 project).
+IOU rule: "switchport trunk encapsulation dot1q" must come BEFORE "switchport mode trunk".
+Native VLAN 999 (unused) is set on every trunk for hardening.
+Not in this step: routed link to HQ-EDGE, OSPF, DHCP, ACLs, SSH/AAA (steps 3 to 7).
+
+==========================================================================
+HQ-CORE  (IOU L3)
+==========================================================================
+enable
+configure terminal
+hostname HQ-CORE
+no ip domain-lookup
+ip routing
+vtp mode transparent
+spanning-tree mode rapid-pvst
+!
+vlan 10
+ name TELLER
+vlan 20
+ name BACKOFFICE
+vlan 30
+ name SERVERS
+vlan 40
+ name ATM-POS
+vlan 60
+ name GUEST
+vlan 99
+ name MGMT
+vlan 999
+ name NATIVE-UNUSED
+!
+spanning-tree vlan 1,10,20,30,40,60,99 priority 4096
+!
+interface Ethernet0/1
+ description TRUNK to HQ-ACC1
+ switchport
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 10,20,60,99
+ no shutdown
+interface Ethernet0/2
+ description TRUNK to HQ-ACC2
+ switchport
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 40,99
+ no shutdown
+interface Ethernet0/3
+ description TRUNK to HQ-SRV-SW
+ switchport
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 30,99
+ no shutdown
+!
+interface Vlan10
+ description GW TELLER
+ ip address 10.10.10.1 255.255.255.0
+ no shutdown
+interface Vlan20
+ description GW BACKOFFICE
+ ip address 10.10.20.1 255.255.255.0
+ no shutdown
+interface Vlan30
+ description GW SERVERS
+ ip address 10.10.30.1 255.255.255.0
+ no shutdown
+interface Vlan40
+ description GW ATM-POS
+ ip address 10.10.40.1 255.255.255.0
+ no shutdown
+interface Vlan60
+ description GW GUEST
+ ip address 10.10.60.1 255.255.255.0
+ no shutdown
+interface Vlan99
+ description GW MGMT
+ ip address 10.10.99.1 255.255.255.0
+ no shutdown
+!
+line con 0
+ logging synchronous
+ exec-timeout 0 0
+end
+write memory
+
+==========================================================================
+HQ-ACC1  (IOU L2)  mgmt 10.10.99.11
+==========================================================================
+enable
+configure terminal
+hostname HQ-ACC1
+no ip domain-lookup
+vtp mode transparent
+spanning-tree mode rapid-pvst
+!
+vlan 10
+ name TELLER
+vlan 20
+ name BACKOFFICE
+vlan 60
+ name GUEST
+vlan 99
+ name MGMT
+vlan 999
+ name NATIVE-UNUSED
+!
+interface Ethernet0/0
+ description TRUNK to HQ-CORE e0/1
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 10,20,60,99
+ no shutdown
+interface Ethernet0/1
+ description TELLER-PC2 VLAN 10
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ no shutdown
+interface Ethernet0/2
+ description BACKOFF-PC VLAN 20
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ no shutdown
+interface Ethernet0/3
+ description GUEST-PC VLAN 60
+ switchport mode access
+ switchport access vlan 60
+ spanning-tree portfast
+ no shutdown
+!
+interface Vlan1
+ shutdown
+interface Vlan99
+ description MGMT
+ ip address 10.10.99.11 255.255.255.0
+ no shutdown
+ip default-gateway 10.10.99.1
+!
+line con 0
+ logging synchronous
+ exec-timeout 0 0
+end
+write memory
+
+==========================================================================
+HQ-ACC2  (IOU L2)  mgmt 10.10.99.12
+==========================================================================
+enable
+configure terminal
+hostname HQ-ACC2
+no ip domain-lookup
+vtp mode transparent
+spanning-tree mode rapid-pvst
+!
+vlan 40
+ name ATM-POS
+vlan 99
+ name MGMT
+vlan 999
+ name NATIVE-UNUSED
+!
+interface Ethernet0/0
+ description TRUNK to HQ-CORE e0/2
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 40,99
+ no shutdown
+interface Ethernet0/1
+ description ATM-HQ VLAN 40
+ switchport mode access
+ switchport access vlan 40
+ spanning-tree portfast
+ no shutdown
+!
+interface Vlan1
+ shutdown
+interface Vlan99
+ description MGMT
+ ip address 10.10.99.12 255.255.255.0
+ no shutdown
+ip default-gateway 10.10.99.1
+!
+line con 0
+ logging synchronous
+ exec-timeout 0 0
+end
+write memory
+
+==========================================================================
+HQ-SRV-SW  (IOU L2)  mgmt 10.10.99.13
+==========================================================================
+enable
+configure terminal
+hostname HQ-SRV-SW
+no ip domain-lookup
+vtp mode transparent
+spanning-tree mode rapid-pvst
+!
+vlan 30
+ name SERVERS
+vlan 99
+ name MGMT
+vlan 999
+ name NATIVE-UNUSED
+!
+interface Ethernet0/0
+ description TRUNK to HQ-CORE e0/3
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 30,99
+ no shutdown
+interface Ethernet0/1
+ description CORE-BANK-SRV VLAN 30
+ switchport mode access
+ switchport access vlan 30
+ spanning-tree portfast
+ no shutdown
+!
+interface Vlan1
+ shutdown
+interface Vlan99
+ description MGMT
+ ip address 10.10.99.13 255.255.255.0
+ no shutdown
+ip default-gateway 10.10.99.1
+!
+line con 0
+ logging synchronous
+ exec-timeout 0 0
+end
+write memory
+
+==========================================================================
+DMZ-SW  (IOU L2)  mgmt 10.10.50.2 (inside the DMZ subnet)
+==========================================================================
+enable
+configure terminal
+hostname DMZ-SW
+no ip domain-lookup
+vtp mode transparent
+spanning-tree mode rapid-pvst
+!
+vlan 50
+ name DMZ
+!
+interface Ethernet0/0
+ description to HQ-EDGE Fa2/0
+ switchport mode access
+ switchport access vlan 50
+ no shutdown
+interface Ethernet0/1
+ description Cloud1 to dmz-web-bank VM (ens33)
+ switchport mode access
+ switchport access vlan 50
+ spanning-tree portfast
+ no shutdown
+!
+interface Vlan1
+ shutdown
+interface Vlan50
+ description DMZ mgmt
+ ip address 10.10.50.2 255.255.255.0
+ no shutdown
+ip default-gateway 10.10.50.1
+!
+line con 0
+ logging synchronous
+ exec-timeout 0 0
+end
+write memory
+
+==========================================================================
+RB-HUYE-SW  (IOU L2)  mgmt 10.20.99.11
+==========================================================================
+enable
+configure terminal
+hostname RB-HUYE-SW
+no ip domain-lookup
+vtp mode transparent
+spanning-tree mode rapid-pvst
+!
+vlan 10
+ name TELLER
+vlan 40
+ name ATM-POS
+vlan 99
+ name MGMT
+vlan 999
+ name NATIVE-UNUSED
+!
+interface Ethernet0/0
+ description TRUNK to RB-HUYE Fa0/0
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 10,40,99
+ no shutdown
+interface Ethernet0/1
+ description TELLER-PC VLAN 10
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ no shutdown
+interface Ethernet0/2
+ description ATM VLAN 40
+ switchport mode access
+ switchport access vlan 40
+ spanning-tree portfast
+ no shutdown
+!
+interface Vlan1
+ shutdown
+interface Vlan99
+ description MGMT
+ ip address 10.20.99.11 255.255.255.0
+ no shutdown
+ip default-gateway 10.20.99.1
+!
+line con 0
+ logging synchronous
+ exec-timeout 0 0
+end
+write memory
+
+==========================================================================
+RB-RUBAVU-SW  (IOU L2)  mgmt 10.30.99.11
+==========================================================================
+enable
+configure terminal
+hostname RB-RUBAVU-SW
+no ip domain-lookup
+vtp mode transparent
+spanning-tree mode rapid-pvst
+!
+vlan 10
+ name TELLER
+vlan 40
+ name ATM-POS
+vlan 99
+ name MGMT
+vlan 999
+ name NATIVE-UNUSED
+!
+interface Ethernet0/0
+ description TRUNK to RB-RUBAVU Fa0/0
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 10,40,99
+ no shutdown
+interface Ethernet0/1
+ description TELLER-PC1 VLAN 10
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ no shutdown
+interface Ethernet0/2
+ description ATM1 VLAN 40
+ switchport mode access
+ switchport access vlan 40
+ spanning-tree portfast
+ no shutdown
+!
+interface Vlan1
+ shutdown
+interface Vlan99
+ description MGMT
+ ip address 10.30.99.11 255.255.255.0
+ no shutdown
+ip default-gateway 10.30.99.1
+!
+line con 0
+ logging synchronous
+ exec-timeout 0 0
+end
+write memory
+
+==========================================================================
+DR-SW  (IOU L2)  mgmt 10.40.99.11
+==========================================================================
+enable
+configure terminal
+hostname DR-SW
+no ip domain-lookup
+vtp mode transparent
+spanning-tree mode rapid-pvst
+!
+vlan 10
+ name OPS
+vlan 30
+ name REPLICA-SERVERS
+vlan 99
+ name MGMT
+vlan 999
+ name NATIVE-UNUSED
+!
+interface Ethernet0/0
+ description TRUNK to DR-MUSANZE Fa0/0
+ switchport trunk encapsulation dot1q
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 10,30,99
+ no shutdown
+interface Ethernet0/1
+ description DR-BANK-SRV VLAN 30
+ switchport mode access
+ switchport access vlan 30
+ spanning-tree portfast
+ no shutdown
+interface Ethernet0/2
+ description DR-OPS-PC VLAN 10
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ no shutdown
+!
+interface Vlan1
+ shutdown
+interface Vlan99
+ description MGMT
+ ip address 10.40.99.11 255.255.255.0
+ no shutdown
+ip default-gateway 10.40.99.1
+!
+line con 0
+ logging synchronous
+ exec-timeout 0 0
+end
+write memory
+
+==========================================================================
+RB-HUYE  (c2691)  router-on-a-stick, LAN side only
+==========================================================================
+enable
+configure terminal
+hostname RB-HUYE
+no ip domain-lookup
+!
+interface FastEthernet0/0
+ description TRUNK to RB-HUYE-SW e0/0
+ no ip address
+ no shutdown
+interface FastEthernet0/0.10
+ description TELLER
+ encapsulation dot1Q 10
+ ip address 10.20.10.1 255.255.255.0
+interface FastEthernet0/0.40
+ description ATM-POS
+ encapsulation dot1Q 40
+ ip address 10.20.40.1 255.255.255.0
+interface FastEthernet0/0.99
+ description MGMT
+ encapsulation dot1Q 99
+ ip address 10.20.99.1 255.255.255.0
+interface FastEthernet0/0.999
+ description NATIVE-UNUSED
+ encapsulation dot1Q 999 native
+!
+line con 0
+ logging synchronous
+ exec-timeout 0 0
+end
+write memory
+
+==========================================================================
+RB-RUBAVU  (c2691)  router-on-a-stick, LAN side only
+==========================================================================
+enable
+configure terminal
+hostname RB-RUBAVU
+no ip domain-lookup
+!
+interface FastEthernet0/0
+ description TRUNK to RB-RUBAVU-SW e0/0
+ no ip address
+ no shutdown
+interface FastEthernet0/0.10
+ description TELLER
+ encapsulation dot1Q 10
+ ip address 10.30.10.1 255.255.255.0
+interface FastEthernet0/0.40
+ description ATM-POS
+ encapsulation dot1Q 40
+ ip address 10.30.40.1 255.255.255.0
+interface FastEthernet0/0.99
+ description MGMT
+ encapsulation dot1Q 99
+ ip address 10.30.99.1 255.255.255.0
+interface FastEthernet0/0.999
+ description NATIVE-UNUSED
+ encapsulation dot1Q 999 native
+!
+line con 0
+ logging synchronous
+ exec-timeout 0 0
+end
+write memory
+
+==========================================================================
+DR-MUSANZE  (c3725)  router-on-a-stick, LAN side only
+==========================================================================
+enable
+configure terminal
+hostname DR-MUSANZE
+no ip domain-lookup
+!
+interface FastEthernet0/0
+ description TRUNK to DR-SW e0/0
+ no ip address
+ no shutdown
+interface FastEthernet0/0.10
+ description OPS
+ encapsulation dot1Q 10
+ ip address 10.40.10.1 255.255.255.0
+interface FastEthernet0/0.30
+ description REPLICA-SERVERS
+ encapsulation dot1Q 30
+ ip address 10.40.30.1 255.255.255.0
+interface FastEthernet0/0.99
+ description MGMT
+ encapsulation dot1Q 99
+ ip address 10.40.99.1 255.255.255.0
+interface FastEthernet0/0.999
+ description NATIVE-UNUSED
+ encapsulation dot1Q 999 native
+!
+line con 0
+ logging synchronous
+ exec-timeout 0 0
+end
+write memory
+
+==========================================================================
+VPCS (temporary static addresses for step 2 tests; DHCP comes in step 3)
+==========================================================================
+TELLER-PC2:    ip 10.10.10.50/24 10.10.10.1
+BACKOFF-PC:    ip 10.10.20.50/24 10.10.20.1
+GUEST-PC:      ip 10.10.60.50/24 10.10.60.1
+ATM-HQ:        ip 10.10.40.10/24 10.10.40.1      (stays static)
+CORE-BANK-SRV: ip 10.10.30.10/24 10.10.30.1      (already set)
+TELLER-PC:     ip 10.20.10.50/24 10.20.10.1      (Huye)
+ATM:           ip 10.20.40.10/24 10.20.40.1      (Huye, stays static)
+TELLER-PC1:    ip 10.30.10.50/24 10.30.10.1      (Rubavu)
+ATM1:          ip 10.30.40.10/24 10.30.40.1      (Rubavu, stays static)
+DR-OPS-PC:     ip 10.40.10.50/24 10.40.10.1
+DR-BANK-SRV:   ip 10.40.30.10/24 10.40.30.1      (already set)
+(run "save" after each one)
+
+==========================================================================
+VERIFICATION (paste the output of these if anything fails)
+==========================================================================
+Every switch:    show vlan brief
+                 show interfaces trunk       (native 999, allowed list as above, status "trunking")
+                 show interfaces status
+HQ-CORE:         show ip interface brief | include Vlan
+                 ping 10.10.99.11 / .12 / .13
+Branch routers:  show ip interface brief
+                 show vlans                  (or show interfaces fa0/0.10)
+Branch switches: ping 10.20.99.1 (Huye) / 10.30.99.1 (Rubavu) / 10.40.99.1 (DR)
+
+Expected PASS:
+ - TELLER-PC2 -> 10.10.20.50, 10.10.30.10, 10.10.40.10 (inter-VLAN via HQ-CORE)
+ - Huye TELLER-PC <-> ATM, Rubavu TELLER-PC1 <-> ATM1, DR-OPS-PC <-> DR-BANK-SRV (via the router)
+Expected FAIL for now (correct at this stage):
+ - Any ping between sites (no WAN routing until step 3/4)
+ - GUEST-PC can still reach internal VLANs (guest ACL comes in the security step)

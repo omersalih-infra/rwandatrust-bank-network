@@ -1,0 +1,80 @@
+RWANDATRUST BANK - STEP 6 (ACL-BASED PERIMETER): HQ-EDGE
+Your c7200 image (C7200-ADVIPSERVICESK9, 15.2(4)S5) has neither the zone-based nor the classic IOS firewall,
+so the perimeter is built with access lists, including reflexive ACLs for return traffic.
+The NAT part of the earlier step 6 file is already in the router (PAT 192.0.2.2, static NAT .10 and .11).
+Push with the script (take the GNS3 snapshot "step 5 done" first; it is also your rollback):
+  py push_configs.py step6-acl-perimeter.txt --project "RwandaTrust Bank network" --user admin --password $pw --delay 0.3
+
+Policy:
+  OUTSIDE inbound (both ISP ports): private/spoofed sources dropped; only IKE, ESP, GRE to the tunnel address 192.0.2.1,
+      BGP with the two ISPs, web (80/443) to 192.0.2.10 and mail (25) to 192.0.2.11, ping to 192.0.2.1,
+      ICMP replies, and the return traffic of connections started from inside (reflexive ACL).
+  OUTSIDE outbound: TCP, UDP and ICMP leaving are recorded by the reflexive ACL.
+  DMZ inbound (traffic from the DMZ servers): replies only (established TCP, ICMP echo-reply). The DMZ cannot start connections.
+Order of operations used: inbound ACLs see PUBLIC addresses (before NAT); outbound ACLs see the translated addresses.
+
+==========================================================================
+HQ-EDGE  (c7200)
+==========================================================================
+configure terminal
+no ip access-list extended ACL-SELF-VPN
+no ip access-list extended ACL-SELF-BGP
+no ip access-list extended ACL-SELF-ICMP
+no ip access-list extended ACL-OUT-DMZ
+ip access-list extended ACL-OUT-OUT
+ permit tcp any any reflect INET-REFLECT
+ permit udp any any reflect INET-REFLECT
+ permit icmp any any reflect INET-REFLECT
+ip access-list extended ACL-OUT-IN
+ deny ip 10.0.0.0 0.255.255.255 any
+ deny ip 172.16.0.0 0.15.255.255 any
+ deny ip 192.168.0.0 0.0.255.255 any
+ permit udp any host 192.0.2.1 eq isakmp
+ permit esp any host 192.0.2.1
+ permit gre any host 192.0.2.1
+ permit tcp host 198.51.100.1 host 198.51.100.2 eq bgp
+ permit tcp host 198.51.100.1 eq bgp host 198.51.100.2
+ permit tcp host 198.51.100.5 host 198.51.100.6 eq bgp
+ permit tcp host 198.51.100.5 eq bgp host 198.51.100.6
+ permit tcp any host 192.0.2.10 eq www
+ permit tcp any host 192.0.2.10 eq 443
+ permit tcp any host 192.0.2.11 eq smtp
+ permit icmp any host 192.0.2.1 echo
+ permit icmp any any echo-reply
+ permit icmp any any time-exceeded
+ permit icmp any any unreachable
+ evaluate INET-REFLECT
+ deny ip any any
+ip access-list extended ACL-DMZ-IN
+ permit tcp 10.10.50.0 0.0.0.255 any established
+ permit icmp 10.10.50.0 0.0.0.255 any echo-reply
+ deny ip any any
+interface FastEthernet1/0
+ ip access-group ACL-OUT-IN in
+ ip access-group ACL-OUT-OUT out
+interface FastEthernet1/1
+ ip access-group ACL-OUT-IN in
+ ip access-group ACL-OUT-OUT out
+interface GigabitEthernet2/0
+ ip access-group ACL-DMZ-IN in
+end
+write memory
+
+==========================================================================
+VERIFICATION
+==========================================================================
+Control plane must stay healthy:
+  HQ-EDGE: show ip bgp summary (both ISPs established)   show crypto isakmp sa (QM_IDLE)   show ip ospf neighbor (all FULL)
+Should WORK:
+  TELLER-PC2 (HQ) and TELLER-PC (Huye): ping 198.18.0.1      (reply allowed by the reflexive ACL; show ip access-lists)
+  TELLER-PC2: ping 10.10.50.10                                (inside to DMZ; the DMZ reply is an echo-reply)
+  TRANSIT: telnet 192.0.2.10 80       (connects)       TRANSIT: telnet 192.0.2.11 25    (SMTP banner)
+  Branch and DR PCs: ping 10.10.30.10                         (tunnels unaffected)
+Should be BLOCKED (screenshots for your report):
+  TRANSIT: telnet 192.0.2.10 22          TRANSIT: ping 192.0.2.10          TRANSIT: ping 192.0.2.2
+  DMZ VM:  ping 10.10.10.21              DMZ VM:  ping 10.10.50.1
+Evidence of the policy at work:
+  HQ-EDGE: show ip access-lists ACL-OUT-IN      (match counters on the permit and deny lines)
+           show ip access-lists INET-REFLECT    (temporary entries while a ping or session is running)
+           show ip access-lists ACL-DMZ-IN
+Failover: shut HQ-EDGE Fa1/0, wait 30 s, repeat the Internet ping and the TRANSIT telnets, then no shutdown.

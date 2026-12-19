@@ -1,0 +1,56 @@
+RWANDATRUST BANK - STEP 4b: FIX FOR THE ISP BRANCH-FACING PORTS
+Your ISP-A, ISP-B and TRANSIT have an EtherSwitch module in slot 1 (Fa1/0 to Fa1/15 are switch ports).
+Switch ports cannot hold an IP address, so the 203.0.113.x addresses did not take effect.
+Fix: put each /30 on the VLAN 1 interface (SVI); Fa1/0 is already in VLAN 1.
+Push with:
+  py push_configs.py step4b-isp-fix.txt --project "RwandaTrust Bank network" --user admin --password $pw --delay 0.3
+
+==========================================================================
+ISP-A  (203.0.113.0/30 toward RB-HUYE)
+==========================================================================
+configure terminal
+interface FastEthernet1/0
+ description to RB-HUYE Fa0/1
+ no shutdown
+interface Vlan1
+ description to RB-HUYE Fa0/1
+ ip address 203.0.113.1 255.255.255.252
+ no shutdown
+end
+write memory
+
+==========================================================================
+ISP-B  (203.0.113.4/30 toward RB-RUBAVU)
+==========================================================================
+configure terminal
+interface FastEthernet1/0
+ description to RB-RUBAVU Fa0/1
+ no shutdown
+interface Vlan1
+ description to RB-RUBAVU Fa0/1
+ ip address 203.0.113.5 255.255.255.252
+ no shutdown
+end
+write memory
+
+==========================================================================
+TRANSIT  (203.0.113.8/30 toward DR-MUSANZE)
+==========================================================================
+configure terminal
+interface FastEthernet1/0
+ description to DR-MUSANZE Fa0/1
+ no shutdown
+interface Vlan1
+ description to DR-MUSANZE Fa0/1
+ ip address 203.0.113.9 255.255.255.252
+ no shutdown
+end
+write memory
+
+==========================================================================
+VERIFICATION
+==========================================================================
+ISP-A, ISP-B, TRANSIT:  show ip interface brief | include Vlan1   (203.0.113.1 / .5 / .9, up up)
+RB-HUYE:   ping 203.0.113.1      RB-RUBAVU: ping 203.0.113.5      DR-MUSANZE: ping 203.0.113.9
+HQ-EDGE:   show ip bgp           (203.0.113.0/30, .4/30 and .8/30 now appear)
+Branches:  ping 192.0.2.1 source FastEthernet0/1

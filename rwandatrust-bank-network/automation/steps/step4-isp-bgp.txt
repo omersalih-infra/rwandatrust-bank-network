@@ -1,0 +1,221 @@
+RWANDATRUST BANK - STEP 4: SIMULATED INTERNET, DUAL-ISP eBGP, BRANCH WAN PORTS
+Ports confirmed from your GNS3 link tooltips:
+  HQ-EDGE Fa1/0 - ISP-A Fa0/0        HQ-EDGE Fa1/1 - ISP-B Fa0/0
+  ISP-A Fa0/1 - TRANSIT Fa0/0        ISP-B Fa0/1 - TRANSIT Fa0/1
+  RB-HUYE Fa0/1 - ISP-A Fa1/0        RB-RUBAVU Fa0/1 - ISP-B Fa1/0
+  DR-MUSANZE Fa0/1 - TRANSIT Fa1/0
+AS numbers: bank 65100, ISP-A 65001, ISP-B 65002, TRANSIT 65003.
+Push with the script (devices are sent in this order, ISPs first):
+  py push_configs.py step4-isp-bgp.txt --project "RwandaTrust Bank network" --user admin --password $pw --delay 0.3
+All nodes must be started. BGP sessions need about a minute to come up after the push.
+Policy: ISP-A is primary (local-preference 200), ISP-B is backup (AS-path prepend x3 toward ISP-B).
+The bank only advertises 192.0.2.0/24 to the ISPs (never acts as a transit network).
+Branches only get "underlay" host routes to the tunnel endpoints; their Internet traffic
+will later travel through the tunnels to HQ (NAT and firewall in step 6).
+
+==========================================================================
+TRANSIT  (c3725)  AS 65003
+==========================================================================
+configure terminal
+hostname TRANSIT
+no ip domain-lookup
+interface Loopback0
+ description Simulated Internet host
+ ip address 198.18.0.1 255.255.255.255
+interface FastEthernet0/0
+ description to ISP-A Fa0/1
+ ip address 198.51.100.10 255.255.255.252
+ no shutdown
+interface FastEthernet0/1
+ description to ISP-B Fa0/1
+ ip address 198.51.100.14 255.255.255.252
+ no shutdown
+interface FastEthernet1/0
+ description to DR-MUSANZE Fa0/1
+ ip address 203.0.113.9 255.255.255.252
+ no shutdown
+router bgp 65003
+ bgp router-id 198.18.0.1
+ no auto-summary
+ neighbor 198.51.100.9 remote-as 65001
+ neighbor 198.51.100.9 description ISP-A
+ neighbor 198.51.100.13 remote-as 65002
+ neighbor 198.51.100.13 description ISP-B
+ network 198.18.0.1 mask 255.255.255.255
+ network 203.0.113.8 mask 255.255.255.252
+line con 0
+ logging synchronous
+ exec-timeout 0 0
+end
+write memory
+
+==========================================================================
+ISP-A  (c3725)  AS 65001  (primary)
+==========================================================================
+configure terminal
+hostname ISP-A
+no ip domain-lookup
+interface Loopback0
+ ip address 198.18.0.11 255.255.255.255
+interface FastEthernet0/0
+ description to HQ-EDGE Fa1/0
+ ip address 198.51.100.1 255.255.255.252
+ no shutdown
+interface FastEthernet0/1
+ description to TRANSIT Fa0/0
+ ip address 198.51.100.9 255.255.255.252
+ no shutdown
+interface FastEthernet1/0
+ description to RB-HUYE Fa0/1
+ ip address 203.0.113.1 255.255.255.252
+ no shutdown
+router bgp 65001
+ bgp router-id 198.18.0.11
+ no auto-summary
+ neighbor 198.51.100.2 remote-as 65100
+ neighbor 198.51.100.2 description HQ-EDGE customer
+ neighbor 198.51.100.2 default-originate
+ neighbor 198.51.100.10 remote-as 65003
+ neighbor 198.51.100.10 description TRANSIT
+ network 198.51.100.0 mask 255.255.255.252
+ network 198.51.100.8 mask 255.255.255.252
+ network 203.0.113.0 mask 255.255.255.252
+line con 0
+ logging synchronous
+ exec-timeout 0 0
+end
+write memory
+
+==========================================================================
+ISP-B  (c3725)  AS 65002  (backup)
+==========================================================================
+configure terminal
+hostname ISP-B
+no ip domain-lookup
+interface Loopback0
+ ip address 198.18.0.12 255.255.255.255
+interface FastEthernet0/0
+ description to HQ-EDGE Fa1/1
+ ip address 198.51.100.5 255.255.255.252
+ no shutdown
+interface FastEthernet0/1
+ description to TRANSIT Fa0/1
+ ip address 198.51.100.13 255.255.255.252
+ no shutdown
+interface FastEthernet1/0
+ description to RB-RUBAVU Fa0/1
+ ip address 203.0.113.5 255.255.255.252
+ no shutdown
+router bgp 65002
+ bgp router-id 198.18.0.12
+ no auto-summary
+ neighbor 198.51.100.6 remote-as 65100
+ neighbor 198.51.100.6 description HQ-EDGE customer
+ neighbor 198.51.100.6 default-originate
+ neighbor 198.51.100.14 remote-as 65003
+ neighbor 198.51.100.14 description TRANSIT
+ network 198.51.100.4 mask 255.255.255.252
+ network 198.51.100.12 mask 255.255.255.252
+ network 203.0.113.4 mask 255.255.255.252
+line con 0
+ logging synchronous
+ exec-timeout 0 0
+end
+write memory
+
+==========================================================================
+HQ-EDGE  (c7200)  AS 65100: ISP links, BGP policy, default route into OSPF
+==========================================================================
+configure terminal
+interface Loopback100
+ description Bank public block, IPsec tunnel source
+ ip address 192.0.2.1 255.255.255.255
+interface FastEthernet1/0
+ description to ISP-A Fa0/0
+ ip address 198.51.100.2 255.255.255.252
+ no shutdown
+interface FastEthernet1/1
+ description to ISP-B Fa0/0
+ ip address 198.51.100.6 255.255.255.252
+ no shutdown
+ip route 192.0.2.0 255.255.255.0 Null0
+ip prefix-list BANK-OUT seq 5 permit 192.0.2.0/24
+route-map FROM-ISP-A permit 10
+ set local-preference 200
+route-map TO-ISP-B permit 10
+ match ip address prefix-list BANK-OUT
+ set as-path prepend 65100 65100 65100
+router bgp 65100
+ bgp router-id 10.255.255.1
+ no auto-summary
+ neighbor 198.51.100.1 remote-as 65001
+ neighbor 198.51.100.1 description ISP-A primary
+ neighbor 198.51.100.1 route-map FROM-ISP-A in
+ neighbor 198.51.100.1 prefix-list BANK-OUT out
+ neighbor 198.51.100.5 remote-as 65002
+ neighbor 198.51.100.5 description ISP-B backup
+ neighbor 198.51.100.5 route-map TO-ISP-B out
+ network 192.0.2.0 mask 255.255.255.0
+router ospf 1
+ default-information originate
+end
+clear ip bgp * soft
+write memory
+
+==========================================================================
+RB-HUYE  (c2691)  WAN port and underlay routes
+==========================================================================
+configure terminal
+interface FastEthernet0/1
+ description to ISP-A Fa1/0
+ ip address 203.0.113.2 255.255.255.252
+ no shutdown
+ip route 192.0.2.1 255.255.255.255 203.0.113.1
+ip route 203.0.113.10 255.255.255.255 203.0.113.1
+end
+write memory
+
+==========================================================================
+RB-RUBAVU  (c2691)  WAN port and underlay routes
+==========================================================================
+configure terminal
+interface FastEthernet0/1
+ description to ISP-B Fa1/0
+ ip address 203.0.113.6 255.255.255.252
+ no shutdown
+ip route 192.0.2.1 255.255.255.255 203.0.113.5
+ip route 203.0.113.10 255.255.255.255 203.0.113.5
+end
+write memory
+
+==========================================================================
+DR-MUSANZE  (c3725)  WAN port and underlay routes
+==========================================================================
+configure terminal
+interface FastEthernet0/1
+ description to TRANSIT Fa1/0
+ ip address 203.0.113.10 255.255.255.252
+ no shutdown
+ip route 192.0.2.1 255.255.255.255 203.0.113.9
+ip route 203.0.113.2 255.255.255.255 203.0.113.9
+ip route 203.0.113.6 255.255.255.255 203.0.113.9
+end
+write memory
+
+==========================================================================
+VERIFICATION
+==========================================================================
+ISP-A, ISP-B, TRANSIT:  show ip bgp summary          (every neighbor shows a number, not Idle/Active)
+HQ-EDGE:  show ip bgp summary                        (2 neighbors, both with prefixes)
+          show ip bgp                                (routes via ISP-A marked > with LocPrf 200)
+          show ip route bgp
+          ping 198.18.0.1                            (simulated Internet host on TRANSIT)
+HQ-CORE:  show ip route ospf                         (O*E2 0.0.0.0/0 via 10.10.0.2)
+TRANSIT:  show ip bgp 192.0.2.0                      (best path via ISP-A: 65001 65100)
+Branches: ping 192.0.2.1 source FastEthernet0/1      (RB-HUYE, RB-RUBAVU, DR-MUSANZE)
+          ping 203.0.113.10 source FastEthernet0/1   (RB-HUYE, RB-RUBAVU toward DR)
+DR:       ping 203.0.113.2 source FastEthernet0/1    and  ping 203.0.113.6 source FastEthernet0/1
+Failover: on HQ-EDGE "interface FastEthernet1/0" then "shutdown", wait 30 s, repeat:
+          show ip bgp (best path now via ISP-B) and ping 198.18.0.1 and the branch pings.
+          Then "no shutdown" on Fa1/0 to restore (traffic returns to ISP-A).
+Expected for now: PCs cannot ping 198.18.0.1 yet (private addresses need NAT in step 6).

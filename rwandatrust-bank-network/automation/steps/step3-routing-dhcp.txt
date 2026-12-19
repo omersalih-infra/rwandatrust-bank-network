@@ -1,0 +1,179 @@
+RWANDATRUST BANK - STEP 3: HQ ROUTING (OSPF), LOOPBACKS, DHCP
+Paste ONE SECTION AT A TIME (10-15 lines), then check it. Big pastes can drop lines.
+After each device: end, write memory, press Enter at any [confirm], wait for [OK].
+
+Scope: HQ-CORE <-> HQ-EDGE OSPF area 0, DMZ reachable, DHCP everywhere.
+Branch OSPF is only prepared here (areas 1/2/3); it joins area 0 over the tunnels in step 5.
+Not here: ISP links, BGP, tunnels, firewall (steps 4 to 6).
+
+==========================================================================
+HQ-CORE   (routed link, loopback, DHCP, OSPF)
+==========================================================================
+--- A) routed link and loopback ---
+configure terminal
+interface Loopback0
+ ip address 10.255.255.2 255.255.255.255
+interface Ethernet0/0
+ description ROUTED to HQ-EDGE Fa0/0
+ no switchport
+ ip address 10.10.0.1 255.255.255.252
+ no shutdown
+end
+
+--- B) DHCP (TELLER, BACKOFFICE, GUEST; ATM and servers stay static) ---
+configure terminal
+ip dhcp excluded-address 10.10.10.1 10.10.10.20
+ip dhcp excluded-address 10.10.20.1 10.10.20.20
+ip dhcp excluded-address 10.10.60.1 10.10.60.20
+ip dhcp pool TELLER
+ network 10.10.10.0 255.255.255.0
+ default-router 10.10.10.1
+ lease 1
+ip dhcp pool BACKOFFICE
+ network 10.10.20.0 255.255.255.0
+ default-router 10.10.20.1
+ lease 1
+ip dhcp pool GUEST
+ network 10.10.60.0 255.255.255.0
+ default-router 10.10.60.1
+ lease 1
+end
+
+--- C) OSPF ---
+configure terminal
+router ospf 1
+ router-id 10.255.255.2
+ passive-interface default
+ no passive-interface Ethernet0/0
+ network 10.10.0.0 0.0.255.255 area 0
+ network 10.255.255.2 0.0.0.0 area 0
+end
+write memory
+
+==========================================================================
+HQ-EDGE   (c7200)  inside link, DMZ gateway, OSPF
+==========================================================================
+Ports confirmed with "show cdp neighbors": Fa0/0 to HQ-CORE e0/0, Gi2/0 to DMZ-SW e0/0.
+
+configure terminal
+hostname HQ-EDGE
+no ip domain-lookup
+interface Loopback0
+ ip address 10.255.255.1 255.255.255.255
+interface FastEthernet0/0
+ description ROUTED to HQ-CORE e0/0
+ ip address 10.10.0.2 255.255.255.252
+ no shutdown
+interface GigabitEthernet2/0
+ description DMZ to DMZ-SW e0/0
+ ip address 10.10.50.1 255.255.255.0
+ no shutdown
+end
+
+configure terminal
+router ospf 1
+ router-id 10.255.255.1
+ passive-interface default
+ no passive-interface FastEthernet0/0
+ network 10.10.0.0 0.0.255.255 area 0
+ network 10.255.255.1 0.0.0.0 area 0
+line con 0
+ logging synchronous
+ exec-timeout 0 0
+end
+write memory
+
+==========================================================================
+RB-HUYE   (c2691)  loopback, DHCP, OSPF area 1 (prepared)
+==========================================================================
+configure terminal
+interface Loopback0
+ ip address 10.255.255.3 255.255.255.255
+ip dhcp excluded-address 10.20.10.1 10.20.10.20
+ip dhcp pool TELLER
+ network 10.20.10.0 255.255.255.0
+ default-router 10.20.10.1
+ lease 1
+end
+
+configure terminal
+router ospf 1
+ router-id 10.255.255.3
+ passive-interface default
+ network 10.20.0.0 0.0.255.255 area 1
+ network 10.255.255.3 0.0.0.0 area 1
+end
+write memory
+
+==========================================================================
+RB-RUBAVU   (c2691)  loopback, DHCP, OSPF area 2 (prepared)
+==========================================================================
+configure terminal
+interface Loopback0
+ ip address 10.255.255.4 255.255.255.255
+ip dhcp excluded-address 10.30.10.1 10.30.10.20
+ip dhcp pool TELLER
+ network 10.30.10.0 255.255.255.0
+ default-router 10.30.10.1
+ lease 1
+end
+
+configure terminal
+router ospf 1
+ router-id 10.255.255.4
+ passive-interface default
+ network 10.30.0.0 0.0.255.255 area 2
+ network 10.255.255.4 0.0.0.0 area 2
+end
+write memory
+
+==========================================================================
+DR-MUSANZE   (c3725)  loopback, DHCP, OSPF area 3 (prepared)
+==========================================================================
+configure terminal
+interface Loopback0
+ ip address 10.255.255.5 255.255.255.255
+ip dhcp excluded-address 10.40.10.1 10.40.10.20
+ip dhcp pool OPS
+ network 10.40.10.0 255.255.255.0
+ default-router 10.40.10.1
+ lease 1
+end
+
+configure terminal
+router ospf 1
+ router-id 10.255.255.5
+ passive-interface default
+ network 10.40.0.0 0.0.255.255 area 3
+ network 10.255.255.5 0.0.0.0 area 3
+end
+write memory
+
+==========================================================================
+VPCS: switch the user PCs to DHCP (ATMs and servers stay static)
+==========================================================================
+TELLER-PC2:  ip dhcp
+BACKOFF-PC:  ip dhcp
+GUEST-PC:    ip dhcp
+TELLER-PC:   ip dhcp      (Huye)
+TELLER-PC1:  ip dhcp      (Rubavu)
+DR-OPS-PC:   ip dhcp
+(then "show ip" and "save" on each)
+
+==========================================================================
+VERIFICATION
+==========================================================================
+HQ-CORE:   show cdp neighbors                 (HQ-EDGE on Fas 0/0)
+           show ip ospf neighbor              (10.255.255.1, state FULL)
+           show ip route ospf                 (10.10.50.0/24 and 10.255.255.1/32)
+           show ip dhcp binding               (after the PCs ask)
+HQ-EDGE:   show ip ospf neighbor              (10.255.255.2, state FULL)
+           show ip route ospf                 (10.10.10.0, .20.0, .30.0, .40.0, .60.0, .99.0)
+DMZ-SW:    show cdp neighbors                 (HQ-EDGE on the DMZ port)
+           ping 10.10.50.1
+DMZ VM:    ping 10.10.50.1  and  ping 10.10.10.1
+TELLER-PC2 (after DHCP): ping 10.10.50.1, then ping 10.10.50.10 (the DMZ VM)
+Branches:  show ip dhcp binding  (leases appear)
+           show ip ospf neighbor  (EMPTY for now, correct until step 5)
+
+Expected for now: no site-to-site pings, no Internet, GUEST-PC still reaches internal VLANs.
